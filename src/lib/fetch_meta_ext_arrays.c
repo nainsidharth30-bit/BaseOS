@@ -193,6 +193,7 @@ void fetch_meta_ext_for_device(struct device_entry* device , struct peripheral_r
          /*
          Uniq id is matched and now we absolutely can get the sectors mapped to it using the delimiter_count !
          */
+        
          int sector_index = find_sector_index_for_uniq_id(out_info , delimiter_count) ;
 
          /*
