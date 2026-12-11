@@ -2,6 +2,7 @@
 #include<stdint.h>
 #include "../../include/lib/dbt.h"
 #include "../../include/lib/fetch_meta_ext_arrays.h"
+#include "../../include/lib/k_drivers.h"
 #include "../../include/driverHeaders/peripheral_struct.h"
 #include "../../include/interrupts/ic_bpt.h"
 #include"../../include/interrupts/enable_irq.h"
@@ -15,11 +16,20 @@
 #include "../../include/mkMAU/mmu/populate_bitmap.h"
 #include"../../include/mkMAU/page_collect.h"
 #include "../../include/mkMAU/mmu/identity_map_kernel.h"
+#include "../../include/lib/meta_ext.h"
+#include "../../include/mkMAU/mmu/load_extension.h"
+
+
 
 #define META_EXT_ARRAY_SIZE 15 
+#define K_DRIVER_ARRAY_SIZE 5 
 
-
+/*
+To store  all the hardware information ! 
+*/
 struct hardware_info g_hw = {0} ;
+
+
 /*
 This array stores the three pairs which makes one single dataset information for one single meta ext array ! 
 first slot stores the base address of that meta ext array , next one store size of that meta ext array and next one stores the uniq id of the ssd controller , so now its a pair of 3 actuyally ! 
@@ -27,6 +37,16 @@ first slot stores the base address of that meta ext array , next one store size 
 uint64_t meta_ext_address_size_pair_array[META_EXT_ARRAY_SIZE] ; 
 
 uint8_t meta_ext_address_size_pair_array_count =0 ;
+
+/*
+This variable gives us the very last assigned pid to any process ! 
+*/
+uint32_t last_assigned_pid = 0 ; 
+
+
+struct k_driver_entry  k_driver_array[K_DRIVER_ARRAY_SIZE] ; 
+
+uint8_t k_driver_array_count = 0 ; 
 
 
 
@@ -37,11 +57,12 @@ uint8_t meta_ext_address_size_pair_array_count =0 ;
 void bkernel_main(uintptr_t x0_register , uint64_t x1_register )
 { 
 
-  uart_puts("\n\nZZZ_UNIQUE_MARKER_12345\n\n");
+  uart_puts("\n\nKernel Running \n\n");
 
-  uart_puts("\n\n");   
-  uart_puts("\n I am in main 1  \n");
       
+  /*
+  Exporting the location of kernel start and kernel end , using the linker script markers ! 
+  */
     extern char _kernel_start[];
     extern char _kernel_end[]; 
 
@@ -242,6 +263,7 @@ set_zero(&ic_bpt_node, sizeof(struct ic_bpt));
      */
 
    struct root_pte_entry* root_pte_array =   root_pte_array_setup(&g_hw,bitmap,size_of_bitmap) ; 
+   uint32_t root_pte_array_count = 0 ; 
 
      /*
      Step --> 4 
@@ -250,6 +272,7 @@ set_zero(&ic_bpt_node, sizeof(struct ic_bpt));
      */
 
      root_pte_set_kernel(&g_hw , bitmap , size_of_bitmap) ;  
+     root_pte_array++ ; 
 
      /*
        Step --> 5
@@ -276,20 +299,69 @@ set_zero(&ic_bpt_node, sizeof(struct ic_bpt));
 
      turn_mmu_on() ; 
 
+
+     /*
+      Step -->
+      Setting up the k-drivers , allocating them one queue and one buffer and populating our k_driver_array ! 
+     */
+
+     set_k_drivers(ssd_index_array , ssd_index_array_count , &g_hw , bitmap , size_of_bitmap) ; 
+
+
      /*
      Step --> 
      We will fetch the meta-ext arrays now , out of SSD , so that later we can use them in any way we want !
+     Ofcourse we will use that to fetch any particular extension we want !
      */
 
      
        fetch_meta_ext_arrays(&g_hw , ssd_index_array , ssd_index_array_count , bitmap , size_of_bitmap ) ; 
 
+       uart_puts("\n arrays fetched \n") ; 
 
-    /*
+
+        /*
     Step --> 
-    Before fetching user made ssd drivers , we must build processes , instead its a very common and important step that before loading any extension inside the RAM , the kernel must
-    should ready the process id  , extension type , root page table entry for that and more things !
+      we have the meta ext arrays now , now we will do fetch those extensions whose load at boot is 1(means automatic load at boot) and device type is 0 (means ssd device extension )
     */   
+
+
+       extern struct meta_ext_array_entry meta_ext_array_matrix[] ;
+       extern uint8_t meta_ext_array_matrix_size ;
+
+       // Every element of the matrix is the meta ext array of one SSD controller ! 
+       for(int i = 0 ; i < meta_ext_array_matrix_size ; i++)
+       {
+           struct meta_ext* entries = (struct meta_ext*) meta_ext_array_matrix[i].base_address ;   // First meta ext entry of this array ! 
+           uint32_t entries_count = meta_ext_array_matrix[i].size / sizeof(struct meta_ext) ;      // How many entries it has ( the sentinel is also counted ) ! 
+
+           for(uint32_t k = 0 ; k < entries_count ; k++)
+           {
+               if(entries[k].uniq_id == 0xFFFFFFFFu)
+               {
+                   break ;   // Sentinel entry , no more extensions in this array ! 
+               }
+
+               // Automatic load at boot and extension type 0 ( ssd device extension ) ! 
+               if(entries[k].load_at_boot_extension == 1 && entries[k].extension_type == 0)
+               {
+                   root_pte_array_count = load_extension(&entries[k] , root_pte_array , root_pte_array_count , bitmap , size_of_bitmap , &g_hw , ssd_index_array , ssd_index_array_count) ;
+               }
+           }
+       }
+
+       uart_puts("\n also done \n") ;
+
+
+
+       
+
+
+       
+
+  
+       
+    
     
         
        }
@@ -303,13 +375,6 @@ set_zero(&ic_bpt_node, sizeof(struct ic_bpt));
        }
 
 
-    
-
-
-
-
    
-      
-    
     
 }
